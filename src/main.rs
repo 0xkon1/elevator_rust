@@ -1,42 +1,66 @@
+use tokio::sync::mpsc;
+use tokio::task;
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use log::info;
 
-use elevator_rust::simulation::controller::controller_thread;
-use elevator_rust::simulation::elevator::elevator_thread;
-use elevator_rust::simulation::passenger::passenger_spawner_thread;
-use elevator_rust::simulation::types::{SystemState, NUM_ELEVATORS};
+mod simulation;
+mod web;
 
-fn main() {
-    let system_state = Arc::new(Mutex::new(SystemState::new()));
-    let mut handles = vec![];
+use simulation::controller::Controller;
+use simulation::elevator::ElevatorEvent;
+use simulation::types::{ElevatorRequest, PassengerId, Floor};
+use simulation::controller::SimulationState;
 
-    println!("Fahrstuhlsimulation wird gestartet...");
-
-    // Start Central Controller Thread
-    let controller_state = Arc::clone(&system_state);
-    handles.push(thread::spawn(move || {
-        controller_thread(controller_state);
-    }));
-
-    // Start Elevator Threads
-    for i in 0..NUM_ELEVATORS {
-        let elevator_state = Arc::clone(&system_state);
-        handles.push(thread::spawn(move || {
-            elevator_thread(i, elevator_state);
-        }));
+#[tokio::main]
+async fn main() {
+    // Initialize logging with a default of "info" if RUST_LOG is not set
+    if std::env::var("RUST_LOG").is_err() {
+        unsafe {
+            std::env::set_var("RUST_LOG", "info");
+        }
     }
+    env_logger::init();
+    
+    println!("Elevator simulation application started.");
+    println!("Web server running at http://localhost:3000");
+    info!("Starting elevator simulation.");
 
-    // Start Passenger Spawner Thread
-    let passenger_state = Arc::clone(&system_state);
-    handles.push(thread::spawn(move || {
-        passenger_spawner_thread(passenger_state);
-    }));
+    // Create a shared state for the simulation accessible by the web server
+    let simulation_state = Arc::new(Mutex::new(SimulationState::default()));
 
-    // Run simulation for a certain duration, e.g., 2 minutes
-    thread::sleep(Duration::from_secs(120));
-    println!("Fahrstuhlsimulation wird beendet.");
+    // Channels for Controller <-> Elevator communication
+    // One sender (all_elevators_event_tx) for all elevators to send events to the controller
+    // One receiver (elevator_event_rx_for_controller) for the controller to receive all events
+    let (all_elevators_event_tx, elevator_event_rx_for_controller) = mpsc::channel::<ElevatorEvent>(100);
 
-    // Note: In a real application, we would have a graceful shutdown mechanism.
-    // For this simulation, we just exit, and the threads will be terminated.
+    // Channels for external floor requests (e.g., from web interface or passenger generator)
+    let (floor_request_tx, floor_request_rx) = mpsc::channel::<ElevatorRequest>(100);
+
+    // Channel for new passenger requests (id, current_floor, destination_floor)
+    let (new_passenger_tx, new_passenger_rx) = mpsc::channel::<(PassengerId, Floor, Floor)>(100);
+
+
+    // Create and run the Controller
+    let mut controller = Controller::new(
+        all_elevators_event_tx.clone(), // Sender that will be cloned for each elevator
+        Arc::clone(&simulation_state),
+        floor_request_tx.clone(), // Clone for passenger generator
+        new_passenger_rx, // Pass new_passenger_rx to Controller::new
+    );
+    
+    controller.spawn_elevators().await;
+
+    // Run the controller in a separate task
+    let controller_handle = task::spawn(async move {
+        // Pass the receivers into the run method
+        controller.run(elevator_event_rx_for_controller, floor_request_rx, new_passenger_tx).await;
+    });
+
+    // Run the web server in a separate task
+    let web_server_handle = task::spawn(async move {
+        web::routes::start_server(Arc::clone(&simulation_state), floor_request_tx).await;
+    });
+
+    // Await both tasks to keep the main function alive
+    let _ = tokio::join!(controller_handle, web_server_handle);
 }

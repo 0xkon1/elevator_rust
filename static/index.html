@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Elevator Simulation</title>
+    <style>
+        :root {
+            --num-floors: 4;
+            --floor-height: 100px;
+            --building-width: 600px;
+            --elevator-width: 80px;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f4f4f9;
+            margin: 0;
+            height: 100vh;
+        }
+        h1 { color: #333; }
+        #building {
+            position: relative;
+            width: var(--building-width);
+            height: calc(var(--num-floors) * var(--floor-height));
+            background-color: #fff;
+            border: 2px solid #444;
+            margin-top: 20px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+        }
+        .floor-line {
+            position: absolute;
+            width: 100%;
+            height: 1px;
+            background-color: #e0e0e0;
+            border-bottom: 1px dashed #ccc;
+        }
+        .floor-label {
+            position: absolute;
+            left: -60px;
+            height: var(--floor-height);
+            display: flex;
+            align-items: center;
+            font-weight: bold;
+            color: #666;
+        }
+        .shaft {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            width: var(--elevator-width);
+            background-color: #f9f9f9;
+            border-left: 1px solid #eee;
+            border-right: 1px solid #eee;
+        }
+        .elevator {
+            position: absolute;
+            width: var(--elevator-width);
+            height: var(--floor-height);
+            background-color: #3498db;
+            border: 2px solid #2980b9;
+            box-sizing: border-box;
+            transition: bottom 0.2s linear; /* Smooth movement for 200ms updates */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            font-size: 12px;
+            z-index: 10;
+        }
+        .elevator.door-open {
+            background-color: #2ecc71; /* Green for open */
+        }
+        .elevator-info {
+            text-align: center;
+        }
+        .passenger {
+            width: 10px;
+            height: 10px;
+            background-color: #e74c3c;
+            border-radius: 50%;
+            display: inline-block;
+            margin: 1px;
+        }
+        .waiting-area {
+            position: absolute;
+            right: 10px;
+            height: var(--floor-height);
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+        }
+        .waiting-passenger {
+            width: 15px;
+            height: 15px;
+            background-color: #e67e22;
+            border-radius: 50%;
+            margin-left: 2px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Elevator Simulation</h1>
+    <div id="status">Connecting...</div>
+    <div id="building"></div>
+
+    <script>
+        const NUM_FLOORS = 4;
+        const FLOOR_HEIGHT = 100;
+        const ELEVATOR_WIDTH = 80;
+        const SHAFT_SPACING = 120;
+        const START_LEFT = 50;
+
+        const building = document.getElementById('building');
+        const statusDiv = document.getElementById('status');
+
+        // --- Setup Building Structure ---
+        function setupBuilding() {
+            building.innerHTML = '';
+            // Floors
+            for (let i = 0; i < NUM_FLOORS; i++) {
+                const y = (NUM_FLOORS - 1 - i) * FLOOR_HEIGHT;
+                
+                const line = document.createElement('div');
+                line.className = 'floor-line';
+                line.style.top = `${y}px`;
+                building.appendChild(line);
+
+                const label = document.createElement('div');
+                label.className = 'floor-label';
+                label.style.top = `${y}px`;
+                label.innerText = `Floor ${i}`;
+                building.appendChild(label);
+
+                // Waiting area for each floor
+                const waitingArea = document.createElement('div');
+                waitingArea.id = `waiting-floor-${i}`;
+                waitingArea.className = 'waiting-area';
+                waitingArea.style.top = `${y}px`;
+                waitingArea.style.width = '200px'; // Space for waiting passengers
+                building.appendChild(waitingArea);
+            }
+        }
+
+        setupBuilding();
+
+        const elevatorsMap = new Map();
+
+        function updateSimulation(state) {
+            // Update Elevators
+            const elevatorIds = Object.keys(state.elevator_statuses);
+            
+            elevatorIds.forEach((idStr, index) => {
+                const id = parseInt(idStr);
+                const status = state.elevator_statuses[idStr];
+                let elDiv = elevatorsMap.get(id);
+
+                if (!elDiv) {
+                    // Create elevator div
+                    elDiv = document.createElement('div');
+                    elDiv.className = 'elevator';
+                    elDiv.style.left = `${START_LEFT + index * SHAFT_SPACING}px`;
+                    
+                    // Create shaft background
+                    const shaft = document.createElement('div');
+                    shaft.className = 'shaft';
+                    shaft.style.left = `${START_LEFT + index * SHAFT_SPACING}px`;
+                    building.insertBefore(shaft, building.firstChild); // Put behind lines
+
+                    building.appendChild(elDiv);
+                    elevatorsMap.set(id, elDiv);
+                }
+
+                // Position (0 is bottom)
+                elDiv.style.bottom = `${status.current_floor * FLOOR_HEIGHT}px`;
+
+                // Door State Styling
+                if (status.door_state === 'Open' || status.door_state === 'Opening') {
+                    elDiv.classList.add('door-open');
+                } else {
+                    elDiv.classList.remove('door-open');
+                }
+
+                // Info
+                const passengers = status.current_passengers.length;
+                elDiv.innerHTML = `
+                    <div class="elevator-info">
+                        ID: ${id}<br>
+                        ${status.door_state}<br>
+                        ${passengers} Pax
+                        <div class="passengers-visual">
+                            ${'<div class="passenger"></div>'.repeat(passengers)}
+                        </div>
+                    </div>
+                `;
+            });
+
+            // Update Waiting Passengers
+            // Clear previous waiting visualizations
+            for(let i=0; i<NUM_FLOORS; i++) {
+                const wa = document.getElementById(`waiting-floor-${i}`);
+                if(wa) wa.innerHTML = '';
+            }
+
+            // Iterate through passengers to find waiting ones
+            Object.values(state.passenger_statuses).forEach(p => {
+                // Check if passenger state object has 'Idle' key
+                if (p.state && (p.state === 'Idle' || p.state.Idle)) {
+                    const floor = p.current_floor;
+                    const wa = document.getElementById(`waiting-floor-${floor}`);
+                    if (wa) {
+                        const pDiv = document.createElement('div');
+                        pDiv.className = 'waiting-passenger';
+                        pDiv.title = `Passenger ${p.id} waiting`;
+                        wa.appendChild(pDiv);
+                    }
+                }
+            });
+        }
+
+        // --- WebSocket Connection ---
+        function connect() {
+            const ws = new WebSocket(`ws://${window.location.host}/ws`);
+
+            ws.onopen = () => {
+                statusDiv.innerText = 'Connected';
+                statusDiv.style.color = 'green';
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const state = JSON.parse(event.data);
+                    updateSimulation(state);
+                } catch (e) {
+                    console.error("Error parsing state:", e);
+                }
+            };
+
+            ws.onclose = () => {
+                statusDiv.innerText = 'Disconnected. Reconnecting...';
+                statusDiv.style.color = 'red';
+                setTimeout(connect, 1000);
+            };
+
+            ws.onerror = (err) => {
+                console.error('WebSocket error:', err);
+                ws.close();
+            };
+        }
+
+        connect();
+    </script>
+</body>
+</html>
